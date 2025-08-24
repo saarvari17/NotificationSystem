@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Insyd Notification System - POC</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <style>
+        .notification-card {
+            transition: all 0.3s ease;
+            border-left: 4px solid;
+        }
+        .notification-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+        .notification-badge {
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        .fade-in {
+            animation: fadeIn 0.5s ease-in;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // Mock backend simulation for the POC
+        class MockBackend {
+            constructor() {
+                this.users = [
+                    { id: 1, username: 'architect_john', email: 'john@insyd.com', preferences: { inApp: true, email: false, push: false } },
+                    { id: 2, username: 'designer_sarah', email: 'sarah@insyd.com', preferences: { inApp: true, email: true, push: false } },
+                    { id: 3, username: 'urban_planner_mike', email: 'mike@insyd.com', preferences: { inApp: true, email: false, push: true } }
+                ];
+                
+                this.notifications = [
+                    { id: 1, userId: 1, type: 'like', content: 'Sarah liked your project "Modern Urban Villa"', status: 'unread', timestamp: new Date(Date.now() - 300000) },
+                    { id: 2, userId: 1, type: 'comment', content: 'Mike commented on your post: "Great design approach!"', status: 'unread', timestamp: new Date(Date.now() - 600000) },
+                    { id: 3, userId: 1, type: 'follow', content: 'Urban Planning Group started following you', status: 'read', timestamp: new Date(Date.now() - 1800000) }
+                ];
+                
+                this.events = [];
+                this.currentUser = this.users[0];
+            }
+
+            // API endpoints simulation
+            async getNotifications(userId) {
+                await this.delay(500); // Simulate network latency
+                return this.notifications.filter(n => n.userId === userId)
+                    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            }
+
+            async createEvent(eventData) {
+                await this.delay(300);
+                const event = {
+                    id: Date.now(),
+                    type: eventData.type,
+                    sourceUserId: eventData.sourceUserId,
+                    targetUserId: eventData.targetUserId,
+                    data: eventData.data,
+                    timestamp: new Date()
+                };
+                
+                this.events.push(event);
+                
+                // Process event and create notification
+                const targetUser = this.users.find(u => u.id === eventData.targetUserId);
+                if (targetUser && targetUser.preferences.inApp) {
+                    const notification = this.generateNotification(event, targetUser);
+                    this.notifications.push(notification);
+                }
+                
+                return event;
+            }
+
+            generateNotification(event, targetUser) {
+                let content = '';
+                switch (event.type) {
+                    case 'like':
+                        content = `${this.users.find(u => u.id === event.sourceUserId)?.username} liked your ${event.data.postType || 'post'}`;
+                        break;
+                    case 'comment':
+                        content = `${this.users.find(u => u.id === event.sourceUserId)?.username} commented on your ${event.data.postType || 'post'}: "${event.data.comment}"`;
+                        break;
+                    case 'follow':
+                        content = `${this.users.find(u => u.id === event.sourceUserId)?.username} started following you`;
+                        break;
+                    case 'new_post':
+                        content = `${this.users.find(u => u.id === event.sourceUserId)?.username} published a new ${event.data.postType || 'post'}: "${event.data.title}"`;
+                        break;
+                    default:
+                        content = `New ${event.type} activity`;
+                }
+
+                return {
+                    id: Date.now(),
+                    userId: targetUser.id,
+                    type: event.type,
+                    content,
+                    status: 'unread',
+                    timestamp: new Date()
+                };
+            }
+
+            async markAsRead(notificationId) {
+                await this.delay(200);
+                const notification = this.notifications.find(n => n.id === notificationId);
+                if (notification) {
+                    notification.status = 'read';
+                }
+                return notification;
+            }
+
+            async getUsers() {
+                await this.delay(300);
+                return this.users.filter(u => u.id !== this.currentUser.id);
+            }
+
+            delay(ms) {
+                return new Promise(resolve => setTimeout(resolve, ms));
+            }
+        }
+
+        // React Components
+        const { useState, useEffect, useCallback } = React;
+
+        // Notification Card Component
+        const NotificationCard = ({ notification, onMarkAsRead }) => {
+            const getBorderColor = () => {
+                switch (notification.type) {
+                    case 'like': return 'border-blue-500';
+                    case 'comment': return 'border-green-500';
+                    case 'follow': return 'border-purple-500';
+                    case 'new_post': return 'border-orange-500';
+                    default: return 'border-gray-500';
+                }
+            };
+
+            const getIcon = () => {
+                switch (notification.type) {
+                    case 'like': return '❤️';
+                    case 'comment': return '💬';
+                    case 'follow': return '👤';
+                    case 'new_post': return '📝';
+                    default: return '🔔';
+                }
+            };
+
+            const formatTime = (timestamp) => {
+                const now = new Date();
+                const diff = now - new Date(timestamp);
+                const minutes = Math.floor(diff / 60000);
+                const hours = Math.floor(diff / 3600000);
+                const days = Math.floor(diff / 86400000);
+
+                if (minutes < 60) return `${minutes}m ago`;
+                if (hours < 24) return `${hours}h ago`;
+                return `${days}d ago`;
+            };
+
+            return (
+                <div className={`notification-card bg-white rounded-lg shadow-md p-4 mb-3 fade-in ${getBorderColor()} ${notification.status === 'unread' ? 'bg-blue-50' : ''}`}>
+                    <div className="flex items-start justify-between">
+                        <div className="flex items-start space-x-3">
+                            <span className="text-xl">{getIcon()}</span>
+                            <div className="flex-1">
+                                <p className="text-gray-800 font-medium">{notification.content}</p>
+                                <p className="text-gray-500 text-sm mt-1">{formatTime(notification.timestamp)}</p>
+                            </div>
+                        </div>
+                        {notification.status === 'unread' && (
+                            <button
+                                onClick={() => onMarkAsRead(notification.id)}
+                                className="text-blue-600 hover:text-blue-800 text-sm font-medium"
+                            >
+                                Mark read
+                            </button>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // Event Trigger Form Component
+        const EventTriggerForm = ({ users, currentUser, onCreateEvent }) => {
+            const [eventType, setEventType] = useState('like');
+            const [targetUser, setTargetUser] = useState('');
+            const [comment, setComment] = useState('');
+            const [postTitle, setPostTitle] = useState('');
+            const [isSubmitting, setIsSubmitting] = useState(false);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!targetUser) return;
+
+                setIsSubmitting(true);
+                
+                const eventData = {
+                    type: eventType,
+                    sourceUserId: currentUser.id,
+                    targetUserId: parseInt(targetUser),
+                    data: {}
+                };
+
+                if (eventType === 'comment') {
+                    eventData.data.comment = comment || 'Great work!';
+                    eventData.data.postType = 'project';
+                } else if (eventType === 'new_post') {
+                    eventData.data.title = postTitle || 'New Architecture Project';
+                    eventData.data.postType = 'project';
+                } else if (eventType === 'like') {
+                    eventData.data.postType = 'project';
+                }
+
+                await onCreateEvent(eventData);
+                
+                setComment('');
+                setPostTitle('');
+                setIsSubmitting(false);
+            };
+
+            return (
+                <div className="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h3 className="text-lg font-semibold text-gray-800 mb-4">Simulate Activity</h3>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Event Type</label>
+                                <select
+                                    value={eventType}
+                                    onChange={(e) => setEventType(e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                                >
+                                    <option value="like">Like</option>
+                                    <option value="comment">Comment</option>
+                                    <option value="follow">Follow</option>
+                                    <option value="new_post">New Post</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Target User</label>
+                                <select
+                                    value={targetUser}
+                                    onChange={(e) => setTargetUser(e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                                    required
+                                >
+                                    <option value="">Select a user</option>
+                                    {users.map(user => (
+                                        <option key={user.id} value={user.id}>{user.username}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+                        
+                        {eventType === 'comment' && (
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Comment</label>
+                                <input
+                                    type="text"
+                                    value={comment}
+                                    onChange={(e) => setComment(e.target.value)}
+                                    placeholder="Enter your comment..."
+                                    className="w-full p-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                                />
+                            </div>
+                        )}
+                        
+                        {eventType === 'new_post' && (
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Post Title</label>
+                                <input
+                                    type="text"
+                                    value={postTitle}
+                                    onChange={(e) => setPostTitle(e.target.value)}
+                                    placeholder="Enter post title..."
+                                    className="w-full p-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                                />
+                            </div>
+                        )}
+                        
+                        <button
+                            type="submit"
+                            disabled={isSubmitting || !targetUser}
+                            className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSubmitting ? 'Creating Event...' : 'Trigger Event'}
+                        </button>
+                    </form>
+                </div>
+            );
+        };
+
+        // Main App Component
+        const App = () => {
+            const [notifications, setNotifications] = useState([]);
+            const [users, setUsers] = useState([]);
+            const [currentUser, setCurrentUser] = useState(null);
+            const [isLoading, setIsLoading] = useState(true);
+            const [pollingInterval, setPollingInterval] = useState(null);
+
+            const backend = new MockBackend();
+
+            const loadNotifications = useCallback(async () => {
+                if (!currentUser) return;
+                try {
+                    const data = await backend.getNotifications(currentUser.id);
+                    setNotifications(data);
+                } catch (error) {
+                    console.error('Error loading notifications:', error);
+                }
+            }, [currentUser]);
+
+            const loadUsers = useCallback(async () => {
+                try {
+                    const data = await backend.getUsers();
+                    setUsers(data);
+                } catch (error) {
+                    console.error('Error loading users:', error);
+                }
+            }, []);
+
+            const initializeApp = useCallback(async () => {
+                setIsLoading(true);
+                await loadUsers();
+                setCurrentUser(backend.currentUser);
+                setIsLoading(false);
+            }, []);
+
+            const handleCreateEvent = async (eventData) => {
+                try {
+                    await backend.createEvent(eventData);
+                    await loadNotifications(); // Refresh notifications
+                } catch (error) {
+                    console.error('Error creating event:', error);
+                }
+            };
+
+            const handleMarkAsRead = async (notificationId) => {
+                try {
+                    await backend.markAsRead(notificationId);
+                    await loadNotifications(); // Refresh notifications
+                } catch (error) {
+                    console.error('Error marking notification as read:', error);
+                }
+            };
+
+            useEffect(() => {
+                initializeApp();
+            }, []);
+
+            useEffect(() => {
+                if (currentUser) {
+                    loadNotifications();
+                    // Set up polling for new notifications (simulates WebSocket)
+                    const interval = setInterval(loadNotifications, 5000);
+                    setPollingInterval(interval);
+                    
+                    return () => {
+                        if (interval) clearInterval(interval);
+                    };
+                }
+            }, [currentUser, loadNotifications]);
+
+            if (isLoading) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center">
+                        <div className="text-center">
+                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+                            <p className="mt-4 text-gray-600">Loading Notification System...</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            const unreadCount = notifications.filter(n => n.status === 'unread').length;
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    {/* Header */}
+                    <header className="bg-white shadow-sm border-b">
+                        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                            <div className="flex justify-between items-center h-16">
+                                <div className="flex items-center">
+                                    <div className="flex-shrink-0">
+                                        <h1 className="text-xl font-bold text-gray-900">Notification System</h1>
+                                    </div>
+                                </div>
+                                <div className="flex items-center space-x-4">
+                                    <div className="relative">
+                                        <span className="text-gray-700">Notifications</span>
+                                        {unreadCount > 0 && (
+                                            <span className="notification-badge absolute -top-2 -right-6 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
+                                                {unreadCount}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="text-sm text-gray-600">
+                                        Welcome, {currentUser.username}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-4xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+                        {/* System Info Banner */}
+                        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
+                            <h3 className="text-lg font-semibold text-blue-800 mb-2">Notification System POC</h3>
+                            <p className="text-blue-700">
+                                This is a proof-of-concept notification system for the architecture social platform. 
+                                Simulate user activities and observe real-time notification delivery.
+                            </p>
+                        </div>
+
+                        {/* Event Trigger Form */}
+                        <EventTriggerForm
+                            users={users}
+                            currentUser={currentUser}
+                            onCreateEvent={handleCreateEvent}
+                        />
+
+                        {/* Notifications Section */}
+                        <div className="bg-white rounded-lg shadow-md p-6">
+                            <div className="flex items-center justify-between mb-6">
+                                <h2 className="text-xl font-semibold text-gray-800">Your Notifications</h2>
+                                <div className="flex items-center space-x-4">
+                                    <span className="text-sm text-gray-600">
+                                        {unreadCount} unread • {notifications.length} total
+                                    </span>
+                                    <button
+                                        onClick={loadNotifications}
+                                        className="text-blue-600 hover:text-blue-800 text-sm font-medium"
+                                    >
+                                        Refresh
+                                    </button>
+                                </div>
+                            </div>
+
+                            {notifications.length === 0 ? (
+                                <div className="text-center py-12">
+                                    <div className="text-gray-400 text-6xl mb-4">🔔</div>
+                                    <h3 className="text-lg font-medium text-gray-600 mb-2">No notifications yet</h3>
+                                    <p className="text-gray-500">Trigger some events to see notifications appear here</p>
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    {notifications.map(notification => (
+                                        <NotificationCard
+                                            key={notification.id}
+                                            notification={notification}
+                                            onMarkAsRead={handleMarkAsRead}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* System Architecture Info */}
+                        <div className="mt-8 bg-gray-100 rounded-lg p-6">
+                            <h3 className="text-lg font-semibold text-gray-800 mb-4">System Architecture</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 className="font-medium text-gray-700 mb-2">Components</h4>
+                                    <ul className="text-sm text-gray-600 space-y-1">
+                                        <li>• Event Source (User actions)</li>
+                                        <li>• Notification Service (Event processing)</li>
+                                        <li>• MongoDB Database (Data storage)</li>
+                                        <li>• Message Queue (Async processing)</li>
+                                        <li>• React Frontend (UI)</li>
+                                    </ul>
+                                </div>
+                                <div>
+                                    <h4 className="font-medium text-gray-700 mb-2">Notification Types</h4>
+                                    <ul className="text-sm text-gray-600 space-y-1">
+                                        <li>• Likes on posts/projects</li>
+                                        <li>• Comments and feedback</li>
+                                        <li>• New followers</li>
+                                        <li>• Content recommendations</li>
+                                        <li>• Project updates</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+
+                    <footer className="bg-white border-t mt-12">
+                        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                            <p className="text-center text-gray-500 text-sm">
+                                Insyd Notification System POC • Designed for Architecture Industry • Scalable to 1M+ DAUs
+                            </p>
+                        </div>
+                    </footer>
+                </div>
+            );
+        };
+
+        // Render the app
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
+
